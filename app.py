@@ -8,12 +8,18 @@ st.set_page_config(page_title="Sınav Hazırlama Asistanı", page_icon="📝", l
 st.title("📝 Notlardan ÖSYM Tarzı Sınav Oluşturucu")
 st.write("Ders notlarının fotoğraflarını yükle, soru sayısını seç ve interaktif sınavını çöz!")
 
+# API Anahtarını Secrets'tan otomatik al
+api_key = st.secrets.get("GEMINI_API_KEY")
+
 # Yan Panel: Ayarlar
 with st.sidebar:
     st.header("⚙️ Ayarlar")
-    api_key = st.text_input("Google AI Studio API Key:", type="password")
-    st.markdown("[API Anahtarını Buradan Al](https://aistudio.google.com/)")
-    
+    if not api_key:
+        api_key = st.text_input("Google AI Studio API Key:", type="password")
+        st.markdown("[API Anahtarını Buradan Al](https://aistudio.google.com/)")
+    else:
+        st.success("✓ API Anahtarı Tanımlı")
+        
     num_questions = st.slider("Hazırlanacak Soru Sayısı:", min_value=5, max_value=100, value=20, step=5)
     exam_type = st.selectbox("Sınav Formatı:", ["KPSS (Genel Yetenek - Genel Kültür)", "KPSS Eğitim Bilimleri", "YKS (TYT/AYT)", "ÖABT"])
 
@@ -30,8 +36,6 @@ if uploaded_files and api_key:
         with st.spinner("Notlar taranıyor ve ÖSYM formatında sorular hazırlanıyor..."):
             try:
                 genai.configure(api_key=api_key)
-                
-                # Güncel Gemini modelini doğrudan çağır
                 model = genai.GenerativeModel("gemini-3.6-flash")
                 images = [Image.open(file) for file in uploaded_files]
 
