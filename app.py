@@ -41,7 +41,12 @@ if uploaded_files and api_key:
         with st.spinner("Materyaller sadece kendi içeriğiyle taranıyor ve sorular hazırlanıyor..."):
             try:
                 genai.configure(api_key=api_key)
-                model = genai.GenerativeModel("gemini-3.6-flash")
+                
+                # Kesin JSON çıktısı garantileyen yapılandırma
+                generation_config = {
+                    "response_mime_type": "application/json"
+                }
+                model = genai.GenerativeModel("gemini-3.6-flash", generation_config=generation_config)
 
                 content_payload = []
                 extracted_pdf_text = ""
@@ -64,20 +69,16 @@ if uploaded_files and api_key:
                 {extracted_pdf_text}
 
                 KESİN VE KATI KURALLAR:
-                1. KESİNLİKLE DIŞ BİLGİ KULLANMA: Sorulacak her kavram, isim, eser, kurum, tarih ve bilgi istisnasız olarak verilen metinde veya görsellerde BİREBİR yer almalıdır.
-                2. Metinde açıkça geçmeyen hiçbir bilgiyi soru köküne, öncüllere veya doğru/yanlış seçeneklere ekleme. Kendi genel kültür hafızandan ekleme yapma.
-                3. Çeldiriciler (yanlış şıklar) dahi metindeki diğer kavramlardan veya mantıksal zıtlıklardan türetilmelidir.
-                4. Sorular öncüllü (I-II-III), eşleştirmeli ve ÖSYM analiz mantığına uygun olsun.
-                5. Açıklama kısmında, bilginin dökümandaki hangi cümleden/paragraftan alındığını net olarak belirt.
-                6. Yanıtını SADECE geçerli bir JSON listesi olarak ver.
-
-                JSON Formatı:
+                1. KESİNLİKLE DIŞ BİLGİ KULLANMA: Sorulacak her bilgi verilen dökümanda birebir yer almalıdır.
+                2. Yanıtını aşağıda belirtilen JSON anahtar isimleriyle (soru, secenekler, dogru_index, aciklama) bir liste olarak döndür.
+                
+                JSON ŞEMASI ÖRNEĞİ:
                 [
                     {{
-                        "soru": "Soru metni...",
-                        "secenekler": ["A) Şık 1", "B) Şık 2", "C) Şık 3", "D) Şık 4", "E) Şık 5"],
+                        "soru": "Metindeki bilgiye dayalı soru kökü...",
+                        "secenekler": ["A) Şık", "B) Şık", "C) Şık", "D) Şık", "E) Şık"],
                         "dogru_index": 0,
-                        "aciklama": "Notlardaki şu bilgiye göre: ..."
+                        "aciklama": "Doğru cevabın dökümandaki yeri ve gerekçesi..."
                     }}
                 ]
                 """
@@ -85,17 +86,35 @@ if uploaded_files and api_key:
                 content_payload.insert(0, prompt)
                 response = model.generate_content(content_payload)
                 raw_text = response.text.strip()
-                
-                if raw_text.startswith("```json"):
-                    raw_text = raw_text[7:]
-                if raw_text.startswith("```"):
-                    raw_text = raw_text[3:]
-                if raw_text.endswith("```"):
-                    raw_text = raw_text[:-3]
 
-                st.session_state.questions = json.loads(raw_text.strip())
+                parsed_data = json.loads(raw_text)
+
+                # Eğer model veriyi {"questions": [...]} veya bir obje içine sardıysa listeyi çıkar
+                if isinstance(parsed_data, dict):
+                    for val in parsed_data.values():
+                        if isinstance(val, list):
+                            parsed_data = val
+                            break
+
+                # Anahtar isimlerini standartlaştır (Türkçe/İngilizce uyumluluğu)
+                normalized_questions = []
+                for item in parsed_data:
+                    q_text = item.get("soru") or item.get("question") or item.get("soru_metni", "")
+                    q_opts = item.get("secenekler") or item.get("options") or item.get("choices", [])
+                    q_ans = item.get("dogru_index") if "dogru_index" in item else item.get("correct_answer_index", item.get("answer_index", 0))
+                    q_desc = item.get("aciklama") or item.get("explanation") or ""
+                    
+                    if q_text and q_opts:
+                        normalized_questions.append({
+                            "soru": q_text,
+                            "secenekler": q_opts,
+                            "dogru_index": int(q_ans),
+                            "aciklama": q_desc
+                        })
+
+                st.session_state.questions = normalized_questions
                 st.session_state.user_answers = {}
-                st.success(f"{len(st.session_state.questions)} soru başarıyla hazırlandı!")
+                st.success(f"{len(normalized_questions)} soru başarıyla hazırlandı!")
             except Exception as e:
                 st.error(f"Bir hata oluştu: {str(e)}")
 
@@ -107,30 +126,34 @@ if st.session_state.questions:
 
     for idx, q in enumerate(st.session_state.questions):
         st.markdown(f"### Soru {idx + 1}")
-        st.write(q["soru"])
+        st.write(q.get("soru", ""))
         
+        secenekler = q.get("secenekler", [])
+        dogru_idx = q.get("dogru_index", 0)
+        aciklama = q.get("aciklama", "")
+
         user_choice = st.radio(
             f"Seçiminiz (Soru {idx+1}):",
-            options=range(len(q["secenekler"])),
-            format_func=lambda x: q["secenekler"][x],
+            options=range(len(secenekler)),
+            format_func=lambda x, opts=secenekler: opts[x],
             key=f"q_{idx}",
             index=None
         )
 
         if user_choice is not None:
             st.session_state.user_answers[idx] = user_choice
-            if user_choice == q["dogru_index"]:
-                st.success(f"✓ Doğru! {q['aciklama']}")
+            if user_choice == dogru_idx:
+                st.success(f"✓ Doğru! {aciklama}")
                 dogru_sayisi += 1
             else:
-                st.error(f"✗ Yanlış! Doğru Cevap: {q['secenekler'][q['dogru_index']]}")
-                st.info(f"💡 Açıklama: {q['aciklama']}")
+                st.error(f"✗ Yanlış! Doğru Cevap: {secenekler[dogru_idx] if dogru_idx < len(secenekler) else ''}")
+                st.info(f"💡 Açıklama: {aciklama}")
 
     # Canlı İstatistik
     cevaplanan = len(st.session_state.user_answers)
     if cevaplanan > 0:
         st.sidebar.divider()
-        st.sidebar.markdown(f"### 📊 Canlı İstatistik")
+        st.sidebar.markdown("### 📊 Canlı İstatistik")
         st.sidebar.write(f"**Cevaplanan:** {cevaplanan} / {len(st.session_state.questions)}")
         st.sidebar.write(f"✅ **Doğru:** {dogru_sayisi}")
         st.sidebar.write(f"❌ **Yanlış:** {cevaplanan - dogru_sayisi}")
