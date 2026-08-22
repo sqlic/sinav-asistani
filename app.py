@@ -1,12 +1,13 @@
 import streamlit as st
 import google.generativeai as genai
 from PIL import Image
+from pypdf import PdfReader
 import json
 
 st.set_page_config(page_title="Sınav Hazırlama Asistanı", page_icon="📝", layout="wide")
 
-st.title("📝 Notlardan ÖSYM Tarzı Sınav Oluşturucu")
-st.write("Ders notlarının fotoğraflarını yükle, soru sayısını seç ve interaktif sınavını çöz!")
+st.title("📝 Notlardan & PDF'ten ÖSYM Tarzı Sınav Oluşturucu")
+st.write("Ders notlarının fotoğraflarını veya PDF dökümanlarını yükle, interaktif sınavını çöz!")
 
 # API Anahtarını Secrets'tan otomatik al
 api_key = st.secrets.get("GEMINI_API_KEY")
@@ -23,8 +24,12 @@ with st.sidebar:
     num_questions = st.slider("Hazırlanacak Soru Sayısı:", min_value=5, max_value=100, value=20, step=5)
     exam_type = st.selectbox("Sınav Formatı:", ["KPSS (Genel Yetenek - Genel Kültür)", "KPSS Eğitim Bilimleri", "YKS (TYT/AYT)", "ÖABT"])
 
-# Görsel Yükleme Alanı
-uploaded_files = st.file_uploader("Ders notlarının fotoğraflarını seçin:", type=["jpg", "jpeg", "png"], accept_multiple_files=True)
+# Görsel ve PDF Yükleme Alanı
+uploaded_files = st.file_uploader(
+    "Ders notları (Görsel veya PDF) seçin:", 
+    type=["jpg", "jpeg", "png", "pdf"], 
+    accept_multiple_files=True
+)
 
 if "questions" not in st.session_state:
     st.session_state.questions = []
@@ -33,16 +38,31 @@ if "user_answers" not in st.session_state:
 
 if uploaded_files and api_key:
     if st.button("🚀 Sınavı Oluştur", type="primary"):
-        with st.spinner("Notlar taranıyor ve ÖSYM formatında sorular hazırlanıyor..."):
+        with st.spinner("Materyaller (Görseller / PDF) taranıyor ve ÖSYM formatında sorular hazırlanıyor..."):
             try:
                 genai.configure(api_key=api_key)
                 model = genai.GenerativeModel("gemini-3.6-flash")
-                images = [Image.open(file) for file in uploaded_files]
+
+                content_payload = []
+                extracted_pdf_text = ""
+
+                for file in uploaded_files:
+                    if file.name.lower().endswith(".pdf"):
+                        reader = PdfReader(file)
+                        for page in reader.pages:
+                            text = page.extract_text()
+                            if text:
+                                extracted_pdf_text += text + "\n"
+                    else:
+                        content_payload.append(Image.open(file))
 
                 prompt = f"""
                 Sen uzman bir ÖSYM soru hazırlama komisyonu üyesisin.
-                Ekteki notlardaki tüm bilgileri eksiksiz analiz ederek {exam_type} tarzında tam olarak {num_questions} adet çoktan seçmeli soru hazırla.
+                Ekteki tüm döküman ve notlardaki bilgileri eksiksiz analiz ederek {exam_type} tarzında tam olarak {num_questions} adet çoktan seçmeli soru hazırla.
                 
+                Döküman Metin İçeriği (Varsa):
+                {extracted_pdf_text}
+
                 Kurallar:
                 1. Sorular öncüllü (I-II-III), bilgi taramalı, eşleştirmeli ve ÖSYM çeldirici mantığına uygun olmalı.
                 2. Çıktıyı SADECE geçerli bir JSON formatında ver. Kod bloğu işareti (```json vs.) kullanma, doğrudan JSON listesi döndür.
@@ -58,7 +78,8 @@ if uploaded_files and api_key:
                 ]
                 """
 
-                response = model.generate_content([prompt, *images])
+                content_payload.insert(0, prompt)
+                response = model.generate_content(content_payload)
                 raw_text = response.text.strip()
                 
                 if raw_text.startswith("```json"):
