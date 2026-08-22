@@ -38,7 +38,7 @@ if "user_answers" not in st.session_state:
 
 if uploaded_files and api_key:
     if st.button("🚀 Sınavı Oluştur", type="primary"):
-        with st.spinner("Materyaller (Görseller / PDF) taranıyor ve ÖSYM formatında sorular hazırlanıyor..."):
+        with st.spinner("Materyaller sadece kendi içeriğiyle taranıyor ve sorular hazırlanıyor..."):
             try:
                 genai.configure(api_key=api_key)
                 model = genai.GenerativeModel("gemini-3.6-flash")
@@ -58,22 +58,26 @@ if uploaded_files and api_key:
 
                 prompt = f"""
                 Sen uzman bir ÖSYM soru hazırlama komisyonu üyesisin.
-                Ekteki tüm döküman ve notlardaki bilgileri eksiksiz analiz ederek {exam_type} tarzında tam olarak {num_questions} adet çoktan seçmeli soru hazırla.
-                
-                Döküman Metin İçeriği (Varsa):
+                GÖREVİN: Yalnızca ve yalnızca sana ekte sunulan döküman/görsel içerisindeki bilgileri kullanarak {exam_type} formatında tam {num_questions} adet çoktan seçmeli soru hazırlamaktır.
+
+                DÖKÜMAN METNİ:
                 {extracted_pdf_text}
 
-                Kurallar:
-                1. Sorular öncüllü (I-II-III), bilgi taramalı, eşleştirmeli ve ÖSYM çeldirici mantığına uygun olmalı.
-                2. Çıktıyı SADECE geçerli bir JSON formatında ver. Kod bloğu işareti (```json vs.) kullanma, doğrudan JSON listesi döndür.
-                
+                KESİN VE KATI KURALLAR:
+                1. KESİNLİKLE DIŞ BİLGİ KULLANMA: Sorulacak her kavram, isim, eser, kurum, tarih ve bilgi istisnasız olarak verilen metinde veya görsellerde BİREBİR yer almalıdır.
+                2. Metinde açıkça geçmeyen hiçbir bilgiyi soru köküne, öncüllere veya doğru/yanlış seçeneklere ekleme. Kendi genel kültür hafızandan ekleme yapma.
+                3. Çeldiriciler (yanlış şıklar) dahi metindeki diğer kavramlardan veya mantıksal zıtlıklardan türetilmelidir.
+                4. Sorular öncüllü (I-II-III), eşleştirmeli ve ÖSYM analiz mantığına uygun olsun.
+                5. Açıklama kısmında, bilginin dökümandaki hangi cümleden/paragraftan alındığını net olarak belirt.
+                6. Yanıtını SADECE geçerli bir JSON listesi olarak ver.
+
                 JSON Formatı:
                 [
                     {{
                         "soru": "Soru metni...",
                         "secenekler": ["A) Şık 1", "B) Şık 2", "C) Şık 3", "D) Şık 4", "E) Şık 5"],
                         "dogru_index": 0,
-                        "aciklama": "Notlardaki bilgiye göre doğru cevabın detaylı gerekçesi..."
+                        "aciklama": "Notlardaki şu bilgiye göre: ..."
                     }}
                 ]
                 """
