@@ -1,7 +1,6 @@
 import streamlit as st
 import google.generativeai as genai
 from PIL import Image
-from pypdf import PdfReader
 import json
 
 st.set_page_config(page_title="Sınav Hazırlama Asistanı", page_icon="📝", layout="wide")
@@ -36,49 +35,58 @@ if "questions" not in st.session_state:
 if "user_answers" not in st.session_state:
     st.session_state.user_answers = {}
 
+def extract_questions_from_any(data):
+    """Her türlü karmaşık JSON yapısından soru listesini bulup çıkarır."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for val in data.values():
+            if isinstance(val, list) and len(val) > 0 and isinstance(val[0], dict):
+                return val
+        for val in data.values():
+            res = extract_questions_from_any(val)
+            if res:
+                return res
+    return []
+
 if uploaded_files and api_key:
     if st.button("🚀 Sınavı Oluştur", type="primary"):
-        with st.spinner("Materyaller sadece kendi içeriğiyle taranıyor ve sorular hazırlanıyor..."):
+        with st.spinner("Dökümanlar doğrudan yapay zekâ vizyonuyla taranıyor..."):
             try:
                 genai.configure(api_key=api_key)
                 
-                # Kesin JSON çıktısı garantileyen yapılandırma
                 generation_config = {
                     "response_mime_type": "application/json"
                 }
                 model = genai.GenerativeModel("gemini-3.6-flash", generation_config=generation_config)
 
                 content_payload = []
-                extracted_pdf_text = ""
 
                 for file in uploaded_files:
+                    file_bytes = file.read()
                     if file.name.lower().endswith(".pdf"):
-                        reader = PdfReader(file)
-                        for page in reader.pages:
-                            text = page.extract_text()
-                            if text:
-                                extracted_pdf_text += text + "\n"
+                        content_payload.append({
+                            "mime_type": "application/pdf",
+                            "data": file_bytes
+                        })
                     else:
                         content_payload.append(Image.open(file))
 
                 prompt = f"""
                 Sen uzman bir ÖSYM soru hazırlama komisyonu üyesisin.
-                GÖREVİN: Yalnızca ve yalnızca sana ekte sunulan döküman/görsel içerisindeki bilgileri kullanarak {exam_type} formatında tam {num_questions} adet çoktan seçmeli soru hazırlamaktır.
+                GÖREVİN: Ekte sana gönderilen görsel ve PDF içeriklerindeki bilgileri kullanarak {exam_type} formatında tam {num_questions} adet çoktan seçmeli soru hazırlamaktır.
 
-                DÖKÜMAN METNİ:
-                {extracted_pdf_text}
+                KURALLAR:
+                1. Sorulacak her bilgi ekteki dökümanda birebir yer almalıdır. Dışarıdan bilgi ekleme.
+                2. Yanıtını aşağıdaki JSON şemasına tam uyumlu bir liste olarak ver.
 
-                KESİN VE KATI KURALLAR:
-                1. KESİNLİKLE DIŞ BİLGİ KULLANMA: Sorulacak her bilgi verilen dökümanda birebir yer almalıdır.
-                2. Yanıtını aşağıda belirtilen JSON anahtar isimleriyle (soru, secenekler, dogru_index, aciklama) bir liste olarak döndür.
-                
-                JSON ŞEMASI ÖRNEĞİ:
+                İSTENEN JSON FORMATI:
                 [
                     {{
-                        "soru": "Metindeki bilgiye dayalı soru kökü...",
-                        "secenekler": ["A) Şık", "B) Şık", "C) Şık", "D) Şık", "E) Şık"],
+                        "soru": "Metne dayalı soru kökü...",
+                        "secenekler": ["A) Şık 1", "B) Şık 2", "C) Şık 3", "D) Şık 4", "E) Şık 5"],
                         "dogru_index": 0,
-                        "aciklama": "Doğru cevabın dökümandaki yeri ve gerekçesi..."
+                        "aciklama": "Notlardaki şu bilgiye göre: ..."
                     }}
                 ]
                 """
@@ -87,34 +95,33 @@ if uploaded_files and api_key:
                 response = model.generate_content(content_payload)
                 raw_text = response.text.strip()
 
-                parsed_data = json.loads(raw_text)
+                parsed_json = json.loads(raw_text)
+                raw_list = extract_questions_from_any(parsed_json)
 
-                # Eğer model veriyi {"questions": [...]} veya bir obje içine sardıysa listeyi çıkar
-                if isinstance(parsed_data, dict):
-                    for val in parsed_data.values():
-                        if isinstance(val, list):
-                            parsed_data = val
-                            break
-
-                # Anahtar isimlerini standartlaştır (Türkçe/İngilizce uyumluluğu)
                 normalized_questions = []
-                for item in parsed_data:
+                for item in raw_list:
+                    if not isinstance(item, dict):
+                        continue
+                    
                     q_text = item.get("soru") or item.get("question") or item.get("soru_metni", "")
                     q_opts = item.get("secenekler") or item.get("options") or item.get("choices", [])
                     q_ans = item.get("dogru_index") if "dogru_index" in item else item.get("correct_answer_index", item.get("answer_index", 0))
                     q_desc = item.get("aciklama") or item.get("explanation") or ""
                     
-                    if q_text and q_opts:
+                    if q_text and q_opts and isinstance(q_opts, list):
                         normalized_questions.append({
                             "soru": q_text,
                             "secenekler": q_opts,
-                            "dogru_index": int(q_ans),
+                            "dogru_index": int(q_ans) if str(q_ans).isdigit() else 0,
                             "aciklama": q_desc
                         })
 
-                st.session_state.questions = normalized_questions
-                st.session_state.user_answers = {}
-                st.success(f"{len(normalized_questions)} soru başarıyla hazırlandı!")
+                if not normalized_questions:
+                    st.warning("Döküman analiz edildi fakat soru listesi ayrıştırılamadı. Lütfen tekrar deneyin.")
+                else:
+                    st.session_state.questions = normalized_questions
+                    st.session_state.user_answers = {}
+                    st.success(f"{len(normalized_questions)} soru başarıyla hazırlandı!")
             except Exception as e:
                 st.error(f"Bir hata oluştu: {str(e)}")
 
